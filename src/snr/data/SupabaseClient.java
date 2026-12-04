@@ -3,14 +3,16 @@ package snr.data;
 import snr.model.HelpdeskException;
 import snr.util.Json;
 
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +28,12 @@ public class SupabaseClient {
 
     public SupabaseClient() throws HelpdeskException {
         Properties config = new Properties();
-        try (FileInputStream in = new FileInputStream(CONFIG_FILE)) {
+        // Prefer config.properties in the project folder; otherwise use the copy bundled in the jar/exe.
+        Path file = findConfigFile();
+        try (InputStream in = file != null
+                ? Files.newInputStream(file)
+                : SupabaseClient.class.getResourceAsStream("/" + CONFIG_FILE)) {
+            if (in == null) throw new IOException("not found");
             config.load(in);
         } catch (IOException e) {
             throw new HelpdeskException("Missing " + CONFIG_FILE + " in the project folder.\n"
@@ -36,6 +43,18 @@ public class SupabaseClient {
         key = config.getProperty("supabase.key", "").trim();
         if (url.isEmpty() || key.isEmpty()) throw new HelpdeskException("supabase.url or supabase.key is empty.");
         baseUrl = (url.endsWith("/") ? url.substring(0, url.length() - 1) : url) + "/rest/v1/";
+    }
+
+    // Looks in the working folder, then in its subfolders (VS Code may run from the parent folder,
+    // e.g. C:\SnR instead of C:\SnR\snr-it-helpdesk). Returns null if there is no file on disk.
+    private static Path findConfigFile() {
+        Path cwd = Path.of("").toAbsolutePath();
+        if (Files.isRegularFile(cwd.resolve(CONFIG_FILE))) return cwd.resolve(CONFIG_FILE);
+        try (var dirs = Files.list(cwd)) {
+            return dirs.map(d -> d.resolve(CONFIG_FILE)).filter(Files::isRegularFile).findFirst().orElse(null);
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     @SuppressWarnings("unchecked")

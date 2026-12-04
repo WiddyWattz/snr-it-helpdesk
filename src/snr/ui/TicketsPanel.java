@@ -12,8 +12,8 @@ import snr.util.Dates;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableColumn;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -25,7 +25,10 @@ public class TicketsPanel extends JPanel {
     public enum Mode { VIEW, REPORTER, TECHNICIAN, ADMIN }
 
     private static final String[] COLUMNS =
-            {"ID", "Category", "Device", "Description", "Priority", "Status", "Assigned to", "Due"};
+            {"ID", "Category", "Device", "Description", "Priority", "Status", "Assigned to", "Due", "Actions"};
+    private static final int ACTIONS_COL = 8;
+
+    private record RowAction(String label, Runnable action) {}
 
     private final AppContext app;
     private final User user;
@@ -41,6 +44,7 @@ public class TicketsPanel extends JPanel {
     private final JPanel page;
     private List<Ticket> allTickets = new ArrayList<>();
     private List<Ticket> tickets = new ArrayList<>();
+    private final List<RowAction> rowActions = new ArrayList<>();
 
     public TicketsPanel(AppContext app, User user, String title, Supplier<List<Ticket>> source, Mode mode) {
         super(new BorderLayout());
@@ -59,7 +63,26 @@ public class TicketsPanel extends JPanel {
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) showDetails();
+                int row = table.rowAtPoint(e.getPoint());
+                if (row < 0) return;
+                if (table.columnAtPoint(e.getPoint()) == ACTIONS_COL) {
+                    RowAction action = actionAt(row, e.getPoint());
+                    if (action != null) {
+                        table.setRowSelectionInterval(row, row);
+                        action.action().run();
+                    }
+                } else if (e.getClickCount() == 2) {
+                    showDetails();
+                }
+            }
+        });
+        table.addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                boolean overButton = row >= 0 && table.columnAtPoint(e.getPoint()) == ACTIONS_COL
+                        && actionAt(row, e.getPoint()) != null;
+                table.setCursor(Cursor.getPredefinedCursor(overButton ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
             }
         });
         Theme.styleTable(table);
@@ -103,33 +126,37 @@ public class TicketsPanel extends JPanel {
             }
         });
 
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 12));
-        actions.setOpaque(false);
+        // Each ticket row gets its own buttons in the Actions column.
         switch (mode) {
-            case VIEW -> addAction(actions, "View Details", this::showDetails);
+            case VIEW -> rowActions.add(new RowAction("Details", this::showDetails));
             case REPORTER -> {
-                addAction(actions, "View Details", this::showDetails);
-                addAction(actions, "Confirm Fixed", this::closeTicket);
-                addAction(actions, "Reopen", this::reopen);
+                rowActions.add(new RowAction("Details", this::showDetails));
+                rowActions.add(new RowAction("Confirm Fixed", this::closeTicket));
+                rowActions.add(new RowAction("Reopen", this::reopen));
             }
             case TECHNICIAN -> {
-                addAction(actions, "Update Status", this::updateStatus);
-                addAction(actions, "Add Repair Note", this::addRepairNote);
-                addAction(actions, "View Details", this::showDetails);
+                rowActions.add(new RowAction("Update Status", this::updateStatus));
+                rowActions.add(new RowAction("Add Note", this::addRepairNote));
+                rowActions.add(new RowAction("Details", this::showDetails));
             }
             case ADMIN -> {
-                addAction(actions, "Assign Technician", this::assignTechnician);
-                addAction(actions, "Close Ticket", this::closeTicket);
-                addAction(actions, "View Details", this::showDetails);
+                rowActions.add(new RowAction("Assign", this::assignTechnician));
+                rowActions.add(new RowAction("Close", this::closeTicket));
+                rowActions.add(new RowAction("Details", this::showDetails));
             }
         }
+        TableColumn actionsColumn = table.getColumnModel().getColumn(ACTIONS_COL);
+        actionsColumn.setCellRenderer((tbl, value, selected, focus, row, col) -> actionButtons(
+                selected ? tbl.getSelectionBackground() : tbl.getBackground()));
+        int actionsWidth = actionButtons(table.getBackground()).getPreferredSize().width;
+        actionsColumn.setMinWidth(actionsWidth);
+        actionsColumn.setPreferredWidth(actionsWidth);
 
         JPanel body = new JPanel(new BorderLayout());
         body.setOpaque(false);
         filters = filterBar();
         body.add(filters, BorderLayout.NORTH);
         body.add(Theme.tableCard(table), BorderLayout.CENTER);
-        body.add(actions, BorderLayout.SOUTH);
         page = Theme.page(title, body);
         add(page, BorderLayout.CENTER);
         refresh();
@@ -165,7 +192,7 @@ public class TicketsPanel extends JPanel {
             model.addRow(new Object[]{
                     t.getId(), t.getCategory(), t.getDevice(), t.getDescription(), t.getPriority(),
                     t.getStatus(), t.getAssignee() == null ? "Unassigned" : t.getAssignee(),
-                    (t.isOverdue() ? "OVERDUE " : "") + Dates.format(t.getDueAt())});
+                    (t.isOverdue() ? "OVERDUE " : "") + Dates.format(t.getDueAt()), ""});
         }
     }
 
@@ -310,10 +337,27 @@ public class TicketsPanel extends JPanel {
         }
     }
 
-    private void addAction(JPanel actions, String label, Runnable action) {
-        JButton button = actions.getComponentCount() == 0 ? Theme.primaryButton(label) : Theme.secondaryButton(label);
-        button.addActionListener(e -> action.run());
-        actions.add(button);
-        actions.add(Box.createHorizontalStrut(8));
+    // The row's buttons, as drawn in the Actions column (also used to work out which one was clicked).
+    private JPanel actionButtons(Color background) {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6));
+        panel.setBackground(background);
+        for (int i = 0; i < rowActions.size(); i++) {
+            String label = rowActions.get(i).label();
+            JButton button = i == 0 ? Theme.primaryButton(label) : Theme.secondaryButton(label);
+            button.setFont(Theme.LABEL);
+            button.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+            panel.add(button);
+        }
+        return panel;
+    }
+
+    private RowAction actionAt(int row, Point point) {
+        Rectangle cell = table.getCellRect(row, ACTIONS_COL, false);
+        JPanel panel = actionButtons(table.getBackground());
+        panel.setSize(cell.width, cell.height);
+        panel.doLayout();
+        Component hit = panel.getComponentAt(point.x - cell.x, point.y - cell.y);
+        int index = hit == null || hit == panel ? -1 : panel.getComponentZOrder(hit);
+        return index < 0 ? null : rowActions.get(index);
     }
 }

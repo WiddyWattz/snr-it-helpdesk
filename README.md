@@ -16,6 +16,14 @@ Java Swing desktop app. CSIT228 · Group SnR · G01
   java -cp out snr.Main
   ```
 
+## Build the .exe (Windows)
+Needs a JDK 17+ (uses `C:\Program Files\Java\jdk-19` or `JAVA_HOME`) and `config.properties`:
+```
+powershell -ExecutionPolicy Bypass -File build-exe.ps1
+```
+Output: `dist\SnR Helpdesk\SnR Helpdesk.exe`. Share the whole `dist\SnR Helpdesk` folder (zip it).
+Java is bundled inside it, so it runs on PCs without Java. `config.properties` is built in.
+
 ## Accounts
 - Reporter: `ana` / `ana123`, `santos` / `santos123`
 - Technician: `carlo` / `tech123`, `jessa` / `tech123`
